@@ -24,8 +24,9 @@ from em_ascent.constants import (
 )
 
 
-def air_density(height_m: float) -> float:
-    h = min(max(height_m, 0.0), 40_000.0)
+def atmosphere(height_m: float) -> tuple[float, float]:
+    """Pressure (Pa), density (kg/m³). Isothermal extrapolation above 11 km."""
+    h = max(height_m, 0.0)
     if h <= H_TROPOPAUSE:
         temp = T0 - LAPSE * h
         pressure = P0 * (temp / T0) ** (G0 / (LAPSE * R_SPECIFIC_AIR))
@@ -34,7 +35,11 @@ def air_density(height_m: float) -> float:
         pressure = P_TROPOPAUSE * math.exp(
             -G0 * (h - H_TROPOPAUSE) / (R_SPECIFIC_AIR * temp)
         )
-    return pressure / (R_SPECIFIC_AIR * temp)
+    return pressure, pressure / (R_SPECIFIC_AIR * temp)
+
+
+def air_density(height_m: float) -> float:
+    return atmosphere(height_m)[1]
 
 
 @dataclass(frozen=True)

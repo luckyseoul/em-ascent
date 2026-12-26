@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "em-ascent"
 version = "0.1.0"
-description = "Magnetic pad retrofit that leaves Super Heavy propellant in the tanks."
+description = "Electromagnetic launch assist for retrofit and new pads, with booster flight and cost comparisons."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -14,6 +14,7 @@ dependencies = ["numpy", "scipy"]
 
 [project.optional-dependencies]
 plot = ["matplotlib"]
+test = ["pytest>=7"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EM Ascent | Launch pad trade study</title>
+<style>
+:root{--ink:#112e3a;--teal:#00766e;--copper:#af461e;--muted:#506673;--line:#d1dcdb}
+*{box-sizing:border-box}body{margin:0;background:#f5f6f0;color:var(--ink);font:16px/1.46 Arial,Helvetica,sans-serif;font-variant-numeric:tabular-nums}
+main{margin:auto;max-width:1080px;padding:34px 34px 50px}
+header,.head,.rail,.bartext{display:flex;justify-content:space-between;align-items:center;gap:12px}
+header{border-bottom:1px solid #b6c5c3;padding-bottom:15px}
+small,.caps{font-weight:700;font-size:12px;letter-spacing:.09em;text-transform:uppercase}
+h1{font-size:clamp(30px,4.4vw,52px);line-height:1.06;letter-spacing:-.04em;margin:28px 0 12px}
+p{margin:8px 0 20px;color:var(--muted);max-width:860px}h2{font-size:21px;margin:0 0 8px;letter-spacing:-.02em}
+button,input,select{font:inherit;color:var(--ink);border-radius:5px;background:#fff;border:1px solid #bbcaca;padding:7px 10px;min-width:0}
+button,select,input[type=range]{cursor:pointer}button{font-size:14px;font-weight:600}
+button:hover{background:#e4f0ec}input,select{width:100%;margin-top:4px}
+input[type=range]{padding:0;accent-color:var(--ink);margin:7px 0}
+input:invalid{border-color:#ae3f23;background:#fff2e7}
+label{font-size:14px;font-weight:500;display:block;color:var(--muted)}
+input,select{font-size:16px}
+.panel{border:1px solid var(--line);background:#fff;border-radius:10px;padding:22px}
+.cols,.params,.pairs,.twos,.summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.cols{margin:20px 0}.params{grid-template-columns:repeat(5,1fr);margin:16px 0 0}
+.rail{gap:8px;flex-wrap:wrap;margin:16px 0 10px}.rail label{flex:1;min-width:180px;font-size:17px;color:var(--ink);font-weight:bold}
+#count{width:94px;margin:0 3px}summary{cursor:pointer;font-size:15px;font-weight:bold}
+details{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}
+article{--accent:var(--copper);border-top:4px solid var(--accent)!important}
+article+article{--accent:var(--teal)}
+.tag{color:var(--accent);margin:0 0 8px}.twos{gap:12px;grid-template-columns:minmax(0,2.4fr) minmax(0,1fr)}
+.summary{margin:19px 0 14px;gap:2px}.big{color:var(--accent);font-size:clamp(24px,3vw,35px);font-weight:700;line-height:1.18;letter-spacing:-.04em}
+.sub{font-size:13px;color:var(--muted);margin-top:4px}
+dl{margin:12px 0}dl div{display:flex;justify-content:space-between;gap:12px;border-top:1px solid #e5ebea;padding:7px 0}
+dt{color:var(--muted);font-size:14px}dd{margin:0;font-weight:600;font-size:15px;text-align:right}
+.pairs{gap:10px}.notice{font-size:14px;color:#863611;background:#fff1e4;border-radius:5px;padding:10px 12px;margin-top:8px}
+.dark{background:var(--ink);color:white;padding:22px 26px;border-radius:10px}
+.dark p,.dark small{color:#c6d9de}.dark p{margin:14px 0 0;font-size:14px}
+.bar{height:13px;background:#34515c;border-radius:2px;overflow:hidden;margin:4px 0 12px}
+.bar i{display:block;height:100%}.bartext{font-size:15px}.bartext b{font-size:18px}
+footer{font-size:14px;color:var(--muted)}a{color:var(--teal)}
+#warning{position:sticky;top:0;z-index:1}
+@media(max-width:760px){main{padding:18px 14px 35px}.cols{grid-template-columns:1fr}.params{grid-template-columns:1fr 1fr}
+.panel,.dark{padding:16px}.head{flex-wrap:wrap}.twos{grid-template-columns:1.85fr 1fr}.rail{gap:5px}.rail label{flex-basis:100%}
+header small{font-size:10px}#modes{display:flex;gap:5px;flex-wrap:wrap}.bartext{font-size:13px}.bartext b{font-size:16px}}
+@media print{body{background:white}main{padding:0}button,input[type=range]{display:none}article,.dark{break-inside:avoid}.dark{print-color-adjust:exact}.cols{grid-template-columns:1fr 1fr}}
+</style>
+<main>
+<header><small>EM ASCENT &nbsp; / &nbsp; NICHOLAS DEAN PERRY</small><button id="reset">Reset inputs</button></header>
+<h1>What can the pad afford?</h1>
+<p>Compare electromagnetic assist with an otherwise equivalent unassisted pad. The capital ceiling is the most the added equipment and integration can cost before the investment loses money.</p>
+<section class="panel">
+<div class="head"><h2>Operating assumptions</h2><div id="modes"><button id="lean">Energy only</button> <button id="service">Include upkeep &amp; outage</button></div></div>
+<div class="rail"><label>Assists per year <input id="count" type="number" min="0" max="1000" step="1" value="100" required></label>
+<button data-n="25">25</button><button data-n="100">100</button><button data-n="456">456</button></div>
+<input type="range" aria-label="Annual assists slider" min="0" max="1000" value="100" id="pace">
+<div class="sub">Use actual assisted flights on one pad. High cadence is a sensitivity test. No utilization forecast is implied.</div>
+<details><summary>Commodity prices, discount rate and lifetime</summary><div class="params" id="pricing"></div></details>
+</section>
+<div role="alert" class="notice" id="warning" hidden>Enter a valid value for each assumption. Results are hidden until inputs are complete.</div>
+<div class="cols" id="cases"></div>
+<section class="dark" id="compare" aria-live="polite"></section>
+<footer>
+<details><summary>What the model holds equal</summary>
+<p>The mass at unchanged liftoff weight is the added hardware mass where offload and added dry mass are equal. Above it the stack is heavier at launch. The reference stack is 5,750 t, including a 100 t payload and 175 t booster reserve. Each added tonne of flight hardware also carries 0.636 t more reserve. Two steering adjustments match cutoff altitude and both velocity components. Downrange remains free. Savings are the modeled propellant left on the ground, with no credit for payload or faster turnaround.</p>
+<p>Cases use precomputed flight simulations with no incremental drag. Pulse conversion is 70% efficient and charging is 90% efficient. Capped cases limit the pulse bus to 150 MW. The uncapped 10 MN option exceeds 500 MW. Holding current, guide losses, field buildup, cooling, plume survival, structural qualification, clearance and fault handling require separate evidence. Added mass includes the airborne fittings and reinforcement. Each selection is a scenario, not a measured weight.</p>
+</details>
+<details><summary>What the money includes</summary>
+<p>Annual net value equals annual assists times the per-flight margin, less fixed upkeep. Margin equals the offload valued at an oxygen to methane mass ratio of 3.62, less grid energy and variable service cost. Discount each year-end amount and subtract one-time lost operations to get the capital ceiling. Subtract the chosen investment to get net present value. Negative ceilings mean the operating plan fails even before capital spending.</p>
+<p>The default $10M tests an illustrative hurdle for each option. Enter only the incremental investment. The upkeep preset applies $100,000/year and $500/assist to both, plus $500,000 for a retrofit outage. Commodity prices and operating costs are examples. Electricity uses the 2025 Texas industrial average. No financing incentives, carbon, risk or residual asset value is credited.</p>
+</details>
+<p style="margin-top:20px">Independent concept study · December 2026 · <a href="https://github.com/luckyseoul/em-ascent">Methods, data and tests</a></p>
+</footer>
+</main>
+<script>
+const model=__MODEL__;
+const el=id=>document.getElementById(id), val=id=>Number(el(id).value);
+const num=(x,d=0)=>x.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const cash=x=>(x<0?'−':'')+'$'+num(Math.abs(x));
+const money=x=>Math.abs(x)>=1e6?(x<0?'−':'')+'$'+num(Math.abs(x)/1e6,2)+'M':cash(x);
+const choices={short:'5 MN · 10 m',ring:'5 MN · 40 m',strong:'10 MN · 40 m',long:'5 MN · 100 m',
+ flat:'3.2 MN · 100 m',taper:'10 MN · 100 m',full:'10 MN · 100 m (no cap)'};
+const groups=[['short','ring'],['strong','taper','long','flat','full']];
+const names=['Retrofit','New pad'];
+function field(id,title,value,max,step='any',min=0){
+ return '<label>'+title+'<input required type="number" min="'+min+'" max="'+max+'" step="'+step+'" id="'+id+'" value="'+value+'"></label>';
+}
+function massList(i,keep){
+ const name=el('type'+i).value, node=el('hw'+i);
+ const masses=model.flights.filter(r=>r.pad===name).map(r=>r.hardware_kg);
+ const old=keep?Number(node.value):1000;
+ node.innerHTML=masses.map(v=>'<option value="'+v+'">'+num(v/1000,1)+' t</option>').join('');
+ node.value=masses.includes(old)?old:1000;
+}
+function reset(){
+ const p=model.inputs.prices;
+ el('count').value=el('pace').value=100;
+ el('pricing').innerHTML=field('lox','LOX · $/kg',p.lox_usd_kg,100)+field('fuel','CH₄ · $/kg',p.ch4_usd_kg,100)
+ +field('grid','Power · $/kWh',p.usd_kwh,100)+field('rate','Real rate · %',p.discount*100,100)+field('years','Years',p.years,100,1,1);
+ el('cases').innerHTML=groups.map((g,i)=>'<article class="panel"><div class="tag caps">0'+(i+1)+' / '+names[i]+'</div>'+
+ '<div class="twos"><label>Peak force · stroke<select id="type'+i+'">'+g.map(n=>'<option value="'+n+'">'+choices[n]+'</option>').join('')+
+ '</select></label><label>Added mass<select id="hw'+i+'"></select></label></div><div id="result'+i+'"></div>'+
+ '<details><summary>Investment and operating costs</summary><div class="pairs" style="margin-top:14px">'+
+ field('cap'+i,'Premium · $M',10,100000)+field('out'+i,'One-time outage · $M',0,100000)+
+ field('fixed'+i,'Fixed cost · $/yr',0,1e10)+field('var'+i,'Service · $/assist',0,1e9)+'</div></details></article>').join('');
+ for(const i of [0,1]){
+  el('type'+i).value=i?'taper':'ring'; massList(i,false);
+  el('type'+i).onchange=()=>{massList(i,true); render()};
+ }
+ render();
+}
+function scenario(i,n,factor,price){
+ const key=el('type'+i).value;
+ const r=model.flights.find(f=>f.pad===key&&f.hardware_kg===val('hw'+i));
+ const lim=model.limits.find(x=>x.pad===key);
+ const fixed=val('fixed'+i), cap=val('cap'+i)*1e6, outage=val('out'+i)*1e6;
+ const margin=r.offload_kg*price-r.grid_kwh*val('grid')-val('var'+i);
+ const ceiling=(margin*n-fixed)*factor-outage, npv=ceiling-cap;
+ const burden=(cap+outage)/factor+fixed;
+ const required=margin>0?num(Math.ceil(burden/margin)):(burden===0&&margin===0?'0':'No positive rate');
+ const stats=[['Pulse bus peak',num(r.bus_mw,1)+' MW'],['Grid energy per assist',num(r.grid_kwh,1)+' kWh'],
+ ['Mass at unchanged liftoff weight',num(lim.same_gross_kg/1000,2)+' t'],['Cutoff downrange shift',(r.dx_m>=0?'+':'')+num(r.dx_m)+' m'],['Margin per assist',cash(margin)],
+ ['Assists / yr for '+money(cap),required],['Other value needed / assist',n?cash(Math.max(0,burden/n-margin)):'No flights'],
+ ['Net present value',money(npv)]];
+ el('result'+i).innerHTML='<div class="summary"><div><div class="big">'+num(r.offload_kg/1000,2)+' t</div><div class="sub">Offload per assist</div></div><div><div class="big">'+money(ceiling)+'</div><div class="sub">Capital ceiling</div></div></div>'+
+ '<dl>'+stats.map(pair=>'<div><dt>'+pair[0]+'</dt><dd>'+pair[1]+'</dd></div>').join('')+'</dl>'+
+ (r.gross_change_kg>0?'<div class="notice">Liftoff mass rises by '+num(r.gross_change_kg)+' kg. This case requires extra mass allowance.</div>':'');
+ return ceiling;
+}
+function render(){
+ const valid=[...document.querySelectorAll('input')].every(node=>node.validity.valid);
+ el('warning').hidden=valid;
+ for(const id of ['result0','result1','compare']) el(id).hidden=!valid;
+ if(!valid)return;
+ const n=val('count'),rate=val('rate')/100,years=val('years');
+ const factor=rate?-Math.expm1(-years*Math.log1p(rate))/rate:years;
+ const price=(val('lox')*3.62+val('fuel'))/4.62;
+ const values=groups.map((_,i)=>scenario(i,n,factor,price));
+ const span=Math.max(1,...values.map(x=>Math.max(x,0)));
+ el('compare').innerHTML='<h2>Capital supported by propellant savings</h2>'+
+ values.map((v,i)=>'<div class="bartext"><span>'+names[i]+'</span><b>'+cash(v)+'</b></div><div class="bar"><i style="width:'+100*Math.max(0,v)/span+'%;background:'+(i?'#6bd1c0':'#f5a47e')+'"></i></div>').join('')+
+ '<p>At '+num(n)+' assists per year over '+years+' years, '+(values.every(v=>v<=0)?'neither option supports a positive investment.':values[0]===values[1]?'the ceilings are equal.':'the '+(values[1]>values[0]?'new pad':'retrofit')+' has '+cash(Math.abs(values[1]-values[0]))+' more headroom.')+' Each option is measured against its own unassisted baseline. A positive ceiling still needs a qualifying bid.</p>';
+}
+document.addEventListener('input',e=>{
+ if(e.target.id==='pace')el('count').value=e.target.value;
+ if(e.target.id==='count'&&e.target.validity.valid)el('pace').value=e.target.value;
+ if(!e.target.id.startsWith('type'))render();
+});
+document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{el('count').value=el('pace').value=b.dataset.n;render()});
+function preset(on){
+ for(const i of [0,1]){
+  el('fixed'+i).value=on?100000:0; el('var'+i).value=on?500:0; el('out'+i).value=(on && !i) ? 0.5 : 0;
+  el('cap'+i).closest('details').open=on;
+ }
+ render();
+}
+el('service').onclick=()=>preset(true);el('lean').onclick=()=>preset(false);
+el('reset').onclick=reset;reset();
+</script></html>

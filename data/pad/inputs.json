@@ -1,0 +1,104 @@
+{
+  "stack": {
+    "booster_dry_kg": 275000,
+    "ship_dry_kg": 125000,
+    "payload_kg": 100000,
+    "ship_prop_kg": 1600000,
+    "booster_prop_kg": 3650000.0,
+    "reserve_kg": 175000,
+    "thrust_n": 80800000.0,
+    "isp_sl_s": 327.0,
+    "isp_vac_s": 350.0,
+    "pitch_end_deg": 65.0,
+    "cd": 0.45
+  },
+  "pads": [
+    {
+      "name": "short",
+      "force_mn": 5,
+      "stroke_m": 10,
+      "bus_limit_mw": 150,
+      "drive_eff": 0.7,
+      "charger_eff": 0.9
+    },
+    {
+      "name": "ring",
+      "force_mn": 5,
+      "stroke_m": 40,
+      "bus_limit_mw": 150,
+      "drive_eff": 0.7,
+      "charger_eff": 0.9
+    },
+    {
+      "name": "strong",
+      "force_mn": 10,
+      "stroke_m": 40,
+      "bus_limit_mw": 150,
+      "drive_eff": 0.7,
+      "charger_eff": 0.9
+    },
+    {
+      "name": "long",
+      "force_mn": 5,
+      "stroke_m": 100,
+      "bus_limit_mw": 150,
+      "drive_eff": 0.7,
+      "charger_eff": 0.9
+    },
+    {
+      "name": "flat",
+      "force_mn": 3.2,
+      "stroke_m": 100,
+      "bus_limit_mw": null,
+      "drive_eff": 0.7,
+      "charger_eff": 0.9
+    },
+    {
+      "name": "taper",
+      "force_mn": 10,
+      "stroke_m": 100,
+      "bus_limit_mw": 150,
+      "drive_eff": 0.7,
+      "charger_eff": 0.9
+    },
+    {
+      "name": "full",
+      "force_mn": 10,
+      "stroke_m": 100,
+      "bus_limit_mw": null,
+      "drive_eff": 0.7,
+      "charger_eff": 0.9
+    }
+  ],
+  "prices": {
+    "flights_per_year": 25,
+    "capex_usd": 10000000.0,
+    "downtime_usd": 0,
+    "fixed_usd_year": 0,
+    "variable_usd": 0,
+    "usd_kwh": 0.0635,
+    "lox_usd_kg": 0.1,
+    "ch4_usd_kg": 0.5,
+    "discount": 0.08,
+    "years": 15
+  },
+  "baseline": {
+    "event": "cutoff",
+    "t_gate_s": 137.91511833230197,
+    "speed_mps": 1874.4249755826554,
+    "altitude_m": 76840.38348104636,
+    "downrange_m": 47012.411607569375,
+    "vx_mps": 1070.009172745008,
+    "vy_mps": 1539.0092135297898,
+    "mass_kg": 2275000.0,
+    "prop_burned_kg": 3475000.0,
+    "prop_offload_kg": 0.0,
+    "t_release_s": null,
+    "v_release_mps": null,
+    "impulse_ns": 0.0,
+    "work_j": 0.0,
+    "peak_w": 0.0,
+    "liftoff_tw": 1.432922956671593,
+    "trace": null
+  }
+}

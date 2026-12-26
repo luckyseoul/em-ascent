@@ -1,8 +1,7 @@
-"""Liftoff of a Block 3 stack with a pad pusher still on the mount.
+"""Planar booster model with a separate, event-terminated assist phase.
 
-The engines fly the rocket. The pusher adds a vertical force for a short
-stroke and then lets go. Propellant saved is the booster load you can leave
-in the tanks and still match the unassisted speed at the gate altitude.
+The historical API defaults to the original 5,300 t comparison. The decision
+study passes STUDY explicitly. All simulation inputs use SI units.
 """
 
 from __future__ import annotations
@@ -12,18 +11,18 @@ import math
 import multiprocessing as mp
 import os
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 from scipy.integrate import solve_ivp
+from scipy.optimize import brentq
 
-from em_ascent.ascent import air_density
+from em_ascent.ascent import atmosphere
 from em_ascent.constants import G0, P0
+from em_ascent.economics import OF
 
-# Block 3 public liftoff. Booster dry mass is not published for Block 3.
-# 275 t is the Block 1 figure. It is not used here: the ship stays full,
-# so only booster propellant changes.
-GLOW_KG = 5_300_000.0
+GLOW_KG = 5_300_000.0  # legacy comparison only
 BOOSTER_PROP_KG = 3_650_000.0
 THRUST_SL_N = 80.8e6
 ISP_SL_S = 327.0
@@ -31,23 +30,66 @@ ISP_VAC_S = 350.0
 DIAMETER_M = 9.0
 CD = 0.45
 GATE_M = 10_000.0
-# Vertical through the mount. Pitch follows altitude so both rockets
-# have the same flight-path angle at the same height.
 PITCH_H0 = 200.0
 PITCH_H1 = 8_000.0
 PITCH_END_DEG = 65.0
-
 MDOT = THRUST_SL_N / (ISP_SL_S * G0)
 AREA = math.pi * 0.25 * DIAMETER_M * DIAMETER_M
 
 
-def pitch_deg(height_m: float) -> float:
-    if height_m <= PITCH_H0:
-        return 90.0
-    if height_m >= PITCH_H1:
-        return PITCH_END_DEG
+@dataclass(frozen=True)
+class Stack:
+    """Full propellant, no assist hardware. Defaults are study assumptions."""
+
+    booster_dry_kg: float = 275_000
+    ship_dry_kg: float = 125_000
+    payload_kg: float = 100_000
+    ship_prop_kg: float = 1_600_000
+    booster_prop_kg: float = BOOSTER_PROP_KG
+    reserve_kg: float = 175_000
+    thrust_n: float = THRUST_SL_N
+    isp_sl_s: float = ISP_SL_S
+    isp_vac_s: float = ISP_VAC_S
+    pitch_end_deg: float = PITCH_END_DEG
+    cd: float = CD
+
+    def __post_init__(self):
+        if not all(math.isfinite(v) and v >= 0 for v in vars(self).values()):
+            raise ValueError("stack inputs must be finite and nonnegative")
+        if not (
+            self.booster_dry_kg
+            and self.reserve_kg < self.booster_prop_kg
+            and self.thrust_n > self.mass_kg * G0
+            and self.isp_sl_s > 0
+            and self.isp_vac_s >= self.isp_sl_s
+            and 0 < self.pitch_end_deg <= 90
+        ):
+            raise ValueError("invalid stack, propulsion or pitch")
+
+    @property
+    def mass_kg(self):
+        return (
+            self.booster_dry_kg
+            + self.ship_dry_kg
+            + self.payload_kg
+            + self.ship_prop_kg
+            + self.booster_prop_kg
+        )
+
+    @property
+    def mdot(self):
+        return self.thrust_n / (self.isp_sl_s * G0)
+
+
+STUDY = Stack()
+# Only the aggregate matters here. Leave the old 50 t remainder unallocated.
+LEGACY = Stack(booster_dry_kg=50_000, ship_dry_kg=0, payload_kg=0, reserve_kg=0)
+
+
+def pitch_deg(height_m: float, end_deg: float = PITCH_END_DEG) -> float:
+    """Commanded thrust elevation, distinct from velocity direction."""
     frac = (height_m - PITCH_H0) / (PITCH_H1 - PITCH_H0)
-    return 90.0 + frac * (PITCH_END_DEG - 90.0)
+    return 90.0 + min(1.0, max(0.0, frac)) * (end_deg - 90.0)
 
 
 def simulate(
@@ -56,143 +98,192 @@ def simulate(
     prop_offload_kg: float = 0.0,
     gate_m: float | None = None,
     sample_s: float | None = None,
+    *,
+    stack: Stack = LEGACY,
+    hardware_kg: float = 0.0,
+    extra_reserve_kg: float = 0.0,
+    extra_cda_m2: float = 0.0,
+    power_w: float | None = None,
+    trim_deg: tuple[float, float] = (0.0, 0.0),
+    max_step_s: float = 2.0,
+    rtol: float = 2e-10,
 ) -> dict:
-    """Fly to booster burnout, or to `gate_m` if that is set.
+    """Stop at ascent cutoff or the requested rising gate, whichever comes first.
 
-    Assist is vertical and only while height is inside the stroke.
+    power_w limits *mechanical* output. Offload is total propellant left on
+    the ground. Additional reserve stays aboard at cutoff. No engine ramp.
     """
-    if prop_offload_kg < 0.0 or prop_offload_kg >= BOOSTER_PROP_KG:
-        raise ValueError("propellant offload is outside the booster load")
-    m0 = GLOW_KG - prop_offload_kg
-    m_dry_boost = GLOW_KG - BOOSTER_PROP_KG
+    if not all(
+        math.isfinite(v) and v >= 0
+        for v in (assist_n, stroke_m, hardware_kg, extra_reserve_kg, extra_cda_m2, prop_offload_kg)
+    ):
+        raise ValueError("distances, forces and masses must be finite and nonnegative")
+    positive = [max_step_s, rtol]
+    positive.extend(x for x in (power_w, sample_s, gate_m) if x is not None)
+    if not all(math.isfinite(v) and v > 0 for v in positive):
+        raise ValueError("power limit, gate, time steps and tolerance must be positive")
+    if stroke_m > PITCH_H0 or bool(assist_n) != bool(stroke_m):
+        raise ValueError("use force and stroke together, within the vertical segment")
+    if len(trim_deg) != 2 or not all(math.isfinite(a) for a in trim_deg):
+        raise ValueError("supply two finite steering corrections")
+    mdot = stack.mdot
+    burn = stack.booster_prop_kg - stack.reserve_kg - extra_reserve_kg - prop_offload_kg
+    m0 = stack.mass_kg + hardware_kg - prop_offload_kg
+    if burn <= 0 or m0 * G0 >= stack.thrust_n:
+        raise ValueError("insufficient ascent propellant or unassisted thrust")
+    cutoff_s = burn / mdot
+    thrust_gain = mdot * G0 * (stack.isp_vac_s - stack.isp_sl_s)
+    drag_coeff = 0.5 * (stack.cd * AREA + extra_cda_m2)
 
-    def deriv(t: float, y: np.ndarray) -> list[float]:
-        x, h, vx, vy, mass = y
-        if mass <= m_dry_boost:
-            return [vx, vy, 0.0, -G0, 0.0]
-        rho = air_density(h)
-        # Sea-level thrust scales toward vacuum as ambient pressure falls.
-        pressure_ratio = 0.0
-        if h < 20_000.0:
-            # Density ratio is a decent stand-in for p/p0 in the troposphere.
-            pressure_ratio = min(1.0, rho * 287.05 * (288.15 - 0.0065 * max(h, 0.0)) / P0)
-        thrust = THRUST_SL_N + (MDOT * ISP_VAC_S * G0 - THRUST_SL_N) * (1.0 - pressure_ratio)
-        gamma = math.radians(pitch_deg(h))
-        ax = thrust * math.cos(gamma) / mass
-        ay = thrust * math.sin(gamma) / mass - G0
-        if h < stroke_m and assist_n > 0.0:
-            ay += assist_n / mass
-        speed = math.hypot(vx, vy)
-        if speed > 1.0 and rho > 0.0:
-            drag = 0.5 * rho * speed * speed * CD * AREA
-            ax -= drag * vx / (speed * mass)
-            ay -= drag * vy / (speed * mass)
-        return [vx, vy, ax, ay, -MDOT]
+    def rhs(t, y, pushing):
+        _, h, vx, vy, _, _ = y
+        mass = m0 - mdot * t
+        pressure, rho = atmosphere(h)
+        thrust = stack.thrust_n + thrust_gain * (1 - pressure / P0)
+        elevation = pitch_deg(h, stack.pitch_end_deg)
+        # Trim after the original turn. Both lobes and their slopes vanish
+        # at the band edges. Zero trim recovers the fixed command schedule.
+        if PITCH_H1 < h < 80_000:
+            if h < 35_000:
+                u, amplitude = (h - PITCH_H1) / (35_000 - PITCH_H1), trim_deg[0]
+            else:
+                u, amplitude = (h - 35_000) / 45_000, trim_deg[1]
+            elevation += amplitude * math.sin(math.pi * u) ** 2
+        angle = math.radians(elevation)
+        drag = drag_coeff * rho * math.hypot(vx, vy)
+        push = assist_n if pushing else 0.0
+        if power_w is not None and vy > 0:
+            push = min(push, power_w / vy)
+        ax = (thrust * math.cos(angle) - drag * vx) / mass
+        ay = (thrust * math.sin(angle) + push - drag * vy) / mass - G0
+        return vx, vy, ax, ay, push, push * vy
 
-    def at_meco(_t: float, y: np.ndarray) -> float:
-        return y[4] - m_dry_boost
+    def crossing(height):
+        def event(t, y):
+            return y[1] - height
 
-    at_meco.terminal = True
-    at_meco.direction = -1
+        event.terminal = True
+        event.direction = 1
+        return event
 
-    def at_gate(_t: float, y: np.ndarray) -> float:
-        return y[1] - (gate_m if gate_m is not None else 1.0e9)
+    def integrate(t, state, pushing, target):
+        sol = solve_ivp(
+            lambda t, y: rhs(t, y, pushing),
+            (t, cutoff_s),
+            state,
+            events=crossing(target) if target is not None else None,
+            method="DOP853",
+            rtol=rtol,
+            atol=rtol,
+            max_step=max_step_s,
+            dense_output=sample_s is not None,
+        )
+        if not sol.success:
+            raise RuntimeError(sol.message)
+        return sol
 
-    at_gate.terminal = True
-    at_gate.direction = 1
+    pieces = []
+    t, state = 0.0, np.zeros(6)
+    release_s = release_speed = None
+    reached_gate = False
+    if assist_n:
+        early_gate = gate_m is not None and gate_m < stroke_m
+        sol = integrate(t, state, True, gate_m if early_gate else stroke_m)
+        pieces.append(sol)
+        t, state = sol.t[-1], sol.y[:, -1]
+        if sol.status == 1:
+            reached_gate = early_gate or gate_m == stroke_m
+            if not early_gate:
+                release_s, release_speed = float(t), float(state[3])
+    if t < cutoff_s and not reached_gate:
+        sol = integrate(t, state, False, gate_m)
+        pieces.append(sol)
+        reached_gate = sol.status == 1
+        t, state = sol.t[-1], sol.y[:, -1]
 
-    def at_stroke(_t: float, y: np.ndarray) -> float:
-        return y[1] - stroke_m
-
-    at_stroke.terminal = False
-    at_stroke.direction = 1
-
-    events = [at_meco, at_gate]
-    if stroke_m > 0.0:
-        events.append(at_stroke)
-
-    sol = solve_ivp(
-        deriv,
-        (0.0, 250.0),
-        (0.0, 0.0, 0.0, 0.0, m0),
-        events=events,
-        method="RK45",
-        rtol=1e-6,
-        atol=1e-6,
-        max_step=0.1,
-        dense_output=True,
-    )
-    # Only the terminal events end the flight. The stroke crossing must not.
-    t_gate = float(sol.t[-1])
-    for events_at in sol.t_events[:2]:
-        if events_at.size:
-            t_gate = min(t_gate, float(events_at[0]))
-    x, h, vx, vy, mass = sol.sol(t_gate)
-    t_release = None
-    v_release = None
-    if stroke_m > 0.0 and len(sol.t_events) > 2 and sol.t_events[2].size and sol.sol is not None:
-        t_release = float(sol.t_events[2][0])
-        state = sol.sol(t_release)
-        v_release = float(math.hypot(state[2], state[3]))
-    speed = float(math.hypot(vx, vy))
+    x, h, vx, vy, impulse, work = map(float, state)
+    peak = assist_n * (release_speed if release_speed is not None else vy)
     trace = None
-    if sample_s and sol.sol is not None:
-        ts = np.arange(0.0, max(t_gate, sample_s), sample_s)
-        ts = ts[ts <= t_gate + 1e-9]
-        st = sol.sol(ts)
-        trace = {
-            "t": ts,
-            "h": st[1],
-            "v": np.hypot(st[2], st[3]),
-        }
+    if sample_s is not None:
+        ts = np.arange(0.0, t, sample_s)
+        st = np.empty((6, len(ts)))
+        for sol in pieces:
+            mask = (ts >= sol.t[0]) & (ts <= sol.t[-1])
+            st[:, mask] = sol.sol(ts[mask])
+        trace = {"t": ts, "h": st[1], "v": np.hypot(st[2], st[3])}
     return {
-        "t_gate_s": t_gate,
-        "speed_mps": speed,
-        "altitude_m": float(h),
-        "downrange_m": float(x),
-        "mass_kg": float(mass),
-        "prop_burned_kg": m0 - float(mass),
+        "event": "gate" if reached_gate else "cutoff",
+        "t_gate_s": float(t),
+        "speed_mps": math.hypot(vx, vy),
+        "altitude_m": h,
+        "downrange_m": x,
+        "vx_mps": vx,
+        "vy_mps": vy,
+        "mass_kg": float(m0 - mdot * t),
+        "prop_burned_kg": float(mdot * t),
         "prop_offload_kg": prop_offload_kg,
-        "t_release_s": t_release,
-        "v_release_mps": v_release,
-        "liftoff_tw": (THRUST_SL_N + assist_n) / (m0 * G0),
+        "t_release_s": release_s,
+        "v_release_mps": release_speed,
+        "impulse_ns": impulse,
+        "work_j": work,
+        "peak_w": min(peak, power_w) if power_w is not None else peak,
+        "liftoff_tw": (stack.thrust_n + assist_n) / (m0 * G0),
         "trace": trace,
     }
 
 
-def propellant_to_match(assist_n: float, stroke_m: float, gate_m: float | None = None) -> dict:
-    """Largest booster offload that still matches the unassisted speed."""
-    baseline = simulate(0.0, 0.0, 0.0, gate_m)
+def propellant_to_match(
+    assist_n: float,
+    stroke_m: float,
+    gate_m: float | None = None,
+    *,
+    stack: Stack = LEGACY,
+    **kwargs,
+) -> dict:
+    """Speed-only comparison. Require a bracket and the same terminal event."""
+    baseline = simulate(gate_m=gate_m, stack=stack)
     target = baseline["speed_mps"]
+    expected = "cutoff" if gate_m is None else "gate"
+    if baseline["event"] != expected:
+        raise ValueError("unassisted flight did not reach the gate")
 
-    def speed(offload: float) -> float:
-        return simulate(assist_n, stroke_m, offload, gate_m)["speed_mps"]
+    def fly(kg):
+        return simulate(assist_n, stroke_m, kg, gate_m, stack=stack, **kwargs)
 
-    if speed(0.0) < target:
-        return {**baseline, "assist_n": assist_n, "stroke_m": stroke_m, "matched": False}
-    lo = 0.0
-    hi = 200_000.0
-    if speed(hi) > target:
-        hi = 800_000.0
-    for _ in range(18):
-        mid = 0.5 * (lo + hi)
-        if speed(mid) >= target:
-            lo = mid
+    def residual(kg):
+        row = fly(kg)
+        if row["event"] != expected:
+            raise ValueError("comparison did not reach the same event")
+        return row["speed_mps"] - target
+
+    full = fly(0.0)
+    found = None
+    if full["event"] == expected:
+        f0 = full["speed_mps"] - target
+        if abs(f0) <= 1e-8:
+            found = 0.0
         else:
-            hi = mid
-    flown = simulate(assist_n, stroke_m, lo, gate_m)
-    flown.update(
-        {
-            "assist_n": assist_n,
-            "stroke_m": stroke_m,
-            "baseline_speed_mps": target,
-            "baseline_t_gate_s": baseline["t_gate_s"],
-            "matched": True,
-            "lox_t": lo / 1000.0 * 3.62 / 4.62,
-            "ch4_t": lo / 1000.0 * 1.00 / 4.62,
-        }
-    )
-    return flown
+            usable = stack.booster_prop_kg - stack.reserve_kg - kwargs.get("extra_reserve_kg", 0.0)
+            for upper in (200_000.0, 800_000.0):
+                hi = min(upper, 0.999 * usable)
+                trial = fly(hi)
+                if trial["event"] != expected:
+                    break
+                if f0 * (trial["speed_mps"] - target) <= 0.0:
+                    found = brentq(residual, 0.0, hi, xtol=0.001)
+                    break
+    flown = fly(found) if found is not None else full
+    matched = found is not None and abs(flown["speed_mps"] - target) < 1e-4
+    return {
+        **flown,
+        "assist_n": assist_n,
+        "stroke_m": stroke_m,
+        "baseline_speed_mps": target,
+        "baseline_t_gate_s": baseline["t_gate_s"],
+        "matched": matched,
+        "lox_t": (found or 0.0) / 1000 * OF / (1 + OF),
+        "ch4_t": (found or 0.0) / 1000 / (1 + OF),
+    }
 
 
 def _worker(job: tuple[float, float]) -> dict:
